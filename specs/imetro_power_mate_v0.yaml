@@ -1,0 +1,56 @@
+schema: lunarbench.episode/0.1
+benchmark_version: 0.1.0-versor-demo
+task:
+  id: imetro_power_connector_mate_v0
+  revision: 1
+  composition: mate_release_verify
+  description: >
+    ChonkUR L. Rail-E (NASA JSC iMETRO) aligns, inserts, latches, and releases a
+    free-body chamfered electrical power connector into the iMETRO EXPRESS-rack
+    receptacle, followed by independent post-release retention and load verification.
+
+interface:
+  family: imetro_clr_connector_50p8mm_v0
+  source_classification: nasa_public_asset_plus_benchmark_overlay
+  upstream_repo: https://github.com/NASA-JSC-Robotics/clr_ws
+  upstream_commit: 2623bf02e0c619d5fa76649a984a532b8fcab95a
+  license: Apache-2.0
+  bore_diameter_mm: 50.8
+  bore_depth_mm: 109.5
+  plug_diameter_mm: 44.0
+  radial_clearance_mm: 3.4
+  plug_chamfer_mm: 5.0
+  receptacle_world_pos_m: [0.28, 1.12, 1.10]
+  bore_entry_y_m: 0.9930
+  bore_floor_y_m: 1.1025
+  bore_axis_world: [0.0, 1.0, 0.0]
+
+physics_defaults:
+  timestep_s: 0.002
+  telemetry_hz: 500
+  gravity_lunar_m_s2: [0.0, 0.0, -1.62]
+  gravity_earth_m_s2: [0.0, 0.0, -9.81]
+  pin_contact_onset_mm: 65.0
+  transient_continuity_depth_mm: 84.0
+  latch_engage_depth_mm: 98.0
+  seated_nominal_depth_mm: 104.0
+  pin_spring_stiffness_n_per_m: 380.0
+  latch_hump_peak_n: 14.5
+  latch_retention_stiffness_n_per_m: 1400.0
+  nominal_load_power_w: 48.0
+  load_voltage_v: 24.0
+
+scoring_thresholds:
+  judge_version: independent_power_mate_judge/0.1
+  aligned_lateral_tol_mm: 3.0
+  aligned_angular_tol_deg: 2.5
+  contact_force_on_n: 2.0
+  inserted_depth_mm: 50.0
+  seated_min_depth_mm: 97.0
+  max_safe_force_n: 45.0
+  release_clearance_mm: 75.0
+  post_release_hold_s: 1.5
+  verified_load_min_w: 45.0
+  naive_pose_depth_threshold_mm: 82.0
+  naive_nasa_force_threshold_n: 2.0
+  naive_nasa_force_dwell_s: 0.5

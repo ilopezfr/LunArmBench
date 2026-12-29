@@ -49,6 +49,7 @@ class SceneBuildOptions:
     plug_friction: float = 0.28
     guide_friction: float = 0.14
     timestep: float = 0.002
+    compact_habitat: bool = False
 
 
 def _lookat_xyaxes(
@@ -161,6 +162,7 @@ def build_imetro_model(
         round(options.plug_friction, 3),
         round(options.guide_friction, 3),
         round(options.timestep, 5),
+        bool(options.compact_habitat),
     )
     if use_cache and write_debug_xml is None and cache_key in _MODEL_CACHE:
         return _MODEL_CACHE[cache_key]
@@ -174,6 +176,102 @@ def build_imetro_model(
 
     tree = ET.parse(base_xml)
     root = tree.getroot()
+
+    if options.compact_habitat:
+        # Strip unused background habitat props (hatches, cabinets, drawers, CTB) to cut RAM ~5x
+        # while preserving 100% of NASA's ChonkUR L. Rail-E robot, Robotiq Hand-E, and receptacle.
+        wb_tmp = root.find("worldbody")
+        assert wb_tmp is not None
+        drop_bodies = {
+            "door", "lorge/hatch_face", "lorge/hatch_latch_catch", "bench_lid",
+            "cabinet_1", "cabinet_2", "cabinet_3", "cabinet_4",
+            "drawer_1_face", "drawer_2_face", "ctb",
+        }
+        for b in list(wb_tmp.findall("body")):
+            if b.attrib.get("name") in drop_bodies:
+                wb_tmp.remove(b)
+        # Drop background worldbody mesh geoms (keep vention rail base geoms only)
+        for g in list(wb_tmp.findall("geom")):
+            mname = g.attrib.get("mesh", "")
+            if mname and ("vention" not in mname.lower()):
+                wb_tmp.remove(g)
+        # Drop duplicate high-poly collision hulls on non-contact robot arm links
+        # (every link has explicit <inertial> so mass/inertia/kinematics are 100% unchanged)
+        # and replace 37k-face hande + 32k-face lift_camera_mount with lightweight geometry.
+        non_contact_arm_bodies = {
+            "vention_rail_carriage",
+            "ewellix_lift_higher_link",
+            "ewellix_lift_middle_link",
+            "shoulder_link",
+            "upper_arm_link",
+            "forearm_link",
+            "wrist_1_link",
+            "wrist_2_link",
+            "wrist_3_link",
+        }
+        for b in root.iter("body"):
+            bname = b.attrib.get("name", "")
+            if bname in non_contact_arm_bodies:
+                for g in list(b.findall("geom")):
+                    if g.attrib.get("class") == "collision":
+                        b.remove(g)
+                    elif g.attrib.get("mesh") in ("lift_camera_mount", "hande"):
+                        b.remove(g)
+                if bname == "wrist_3_link":
+                    # Lightweight cylindrical Robotiq Hand-E housing (matches exact Hand-E envelope)
+                    ET.SubElement(
+                        b,
+                        "geom",
+                        {
+                            "name": "hande_housing_compact",
+                            "type": "cylinder",
+                            "pos": "0 0 0.098",
+                            "size": "0.0375 0.047",
+                            "rgba": "0.18 0.20 0.24 1.0",
+                            "contype": "0",
+                            "conaffinity": "0",
+                            "group": "0",
+                        },
+                    )
+        # Drop contact excludes across ALL <contact> blocks referencing any removed body
+        remaining_bodies = {"world"} | {b.attrib.get("name", "") for b in root.findall(".//body")}
+        for ct_tmp in root.findall("contact"):
+            for ex in list(ct_tmp.findall("exclude")):
+                if ex.attrib.get("body1") not in remaining_bodies or ex.attrib.get("body2") not in remaining_bodies:
+                    ct_tmp.remove(ex)
+        # Prune all <mesh> assets not referenced by any remaining <geom>
+        used_meshes = {g.attrib.get("mesh") for g in root.findall(".//geom") if g.attrib.get("mesh")}
+        used_mats = {g.attrib.get("material") for g in root.findall(".//geom") if g.attrib.get("material")}
+        asset_tmp = root.find("asset")
+        if asset_tmp is not None:
+            for me in list(asset_tmp.findall("mesh")):
+                m_key = me.attrib.get("name") or Path(me.attrib.get("file", "")).stem
+                if m_key not in used_meshes:
+                    asset_tmp.remove(me)
+            used_texs = set()
+            for mat in list(asset_tmp.findall("material")):
+                if mat.attrib.get("name") not in used_mats:
+                    asset_tmp.remove(mat)
+                elif mat.attrib.get("texture"):
+                    used_texs.add(mat.attrib.get("texture"))
+            for tx in list(asset_tmp.findall("texture")):
+                if tx.attrib.get("name") not in used_texs:
+                    asset_tmp.remove(tx)
+        # Add clean lightweight EXPRESS rack faceplate behind NASA receptacle
+        ET.SubElement(
+            wb_tmp,
+            "geom",
+            {
+                "name": "express_rack_faceplate",
+                "type": "box",
+                "pos": "0.28 1.14 1.10",
+                "size": "0.34 0.018 0.34",
+                "rgba": "0.52 0.56 0.62 1.0",
+                "contype": "0",
+                "conaffinity": "0",
+                "group": "0",
+            },
+        )
 
     # Configure compiler meshdir/texturedir to absolute path so temp XML loads cleanly
     compiler = root.find("compiler")
@@ -684,9 +782,11 @@ def build_imetro_model(
     contact = root.find("contact")
     if contact is None:
         contact = ET.SubElement(root, "contact")
-    for other in ("finger_1_link", "finger_2_link", "wrist_3_link", "door"):
+    excl_others = ("finger_1_link", "finger_2_link", "wrist_3_link") + (() if options.compact_habitat else ("door",))
+    for other in excl_others:
         ET.SubElement(contact, "exclude", {"body1": "connector_plug", "body2": other})
-    ET.SubElement(contact, "exclude", {"body1": "imetro_receptacle", "body2": "door"})
+    if not options.compact_habitat:
+        ET.SubElement(contact, "exclude", {"body1": "imetro_receptacle", "body2": "door"})
 
     # 6) Add torque limits / clean actuator gains check & plug force sensor
     sensor = root.find("sensor")

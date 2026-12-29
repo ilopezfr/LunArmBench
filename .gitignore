@@ -8,8 +8,10 @@ assets/imetro/description/assets/
 assets/imetro/description/mujoco_description_formatted.xml
 assets/imetro/description/scene.xml
 assets/imetro/meshes/
-# Generated videos, traces, and charts (reproducible via scripts/run_versor_demo.py)
+# Generated videos, traces, charts, and local Cloud Run vendor bundle
 outputs/
+vendor/
+.firebaserc
 MUJOCO_LOG.TXT
 *.mp4
 *.npz

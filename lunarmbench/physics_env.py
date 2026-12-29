@@ -71,6 +71,7 @@ class EpisodeConfig:
     naive_target_depth_mm: float = 112.0
     # Optional observation contract flag
     policy_can_read_load_telemetry: bool = False
+    compact_habitat: bool = False
     notes: str = ""
 
 
@@ -89,6 +90,7 @@ class IMetroConnectorEnv:
             plug_friction=config.contact_friction_mu,
             guide_friction=min(0.14, config.contact_friction_mu * 0.5),
             timestep=0.002,
+            compact_habitat=config.compact_habitat,
         )
         self.model, self.xml_sha256, _ = build_imetro_model(self.scene_opts)
         self.data = mujoco.MjData(self.model)
@@ -247,6 +249,35 @@ class IMetroConnectorEnv:
         target_tip = np.array([BORE_CENTER_XZ[0] + dx, self.standoff_y, BORE_CENTER_XZ[1] + dz])
         target_R = self._desired_wrist3_mat(self.config.angular_offset_deg)
         return self.solve_ik(target_tip, target_R, q_init=None, lock_rail_lift=True, max_iters=140)
+
+    def reconfigure(self, new_config: EpisodeConfig) -> None:
+        """Update gravity, friction, passive-guide collision mask, and offsets in-place on the
+        existing MjModel without recompiling XML (zero extra RAM allocation)."""
+        self.config = new_config
+        self.rng = np.random.default_rng(new_config.seed)
+
+        grav_z = -1.62 if new_config.gravity_profile == "lunar_surface" else -9.81
+        self.scene_opts.gravity = (0.0, 0.0, grav_z)
+        self.model.opt.gravity[:] = [0.0, 0.0, grav_z]
+
+        mu = float(new_config.contact_friction_mu)
+        g_mu = min(0.14, mu * 0.5)
+        self.scene_opts.use_passive_guide = bool(new_config.use_passive_guide)
+        self.scene_opts.receptacle_friction = mu
+        self.scene_opts.plug_friction = mu
+        self.scene_opts.guide_friction = g_mu
+
+        for g in range(self.model.ngeom):
+            gname = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
+            if gname.startswith("receptacle_col_") or gname == "plug_shaft_collision":
+                self.model.geom_friction[g, 0] = mu
+            elif gname.startswith("passive_guide_petal_"):
+                self.model.geom_friction[g, 0] = g_mu
+                flag = 1 if new_config.use_passive_guide else 0
+                self.model.geom_contype[g] = flag
+                self.model.geom_conaffinity[g] = flag
+
+        self.ready_q = self._solve_initial_ready_q()
 
     def reset(self) -> Dict[str, Any]:
         """Deterministically reset robot, free-body plug, weld grasp, and fixture state."""
